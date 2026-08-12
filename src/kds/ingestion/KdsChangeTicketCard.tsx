@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Box, Chip, Stack, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import ChangeCircleRoundedIcon from '@mui/icons-material/ChangeCircleRounded';
@@ -122,6 +123,11 @@ function ItemRow({ item }: { item: ChangeTicketItem }) {
 export interface KdsChangeTicketCardProps {
   ticket: ChangeTicket;
   width?: number;
+  /** Interaction (optional — off by default). */
+  selected?: boolean;
+  onSelect?: () => void;
+  /** Action bar rendered in the card footer when selected. */
+  actions?: ReactNode;
 }
 
 /**
@@ -133,11 +139,12 @@ export interface KdsChangeTicketCardProps {
  * highlighted amber with a "Changed" tag (e.g. Medium → Well Done). A blue
  * "Order changed" banner at the top holds the change long enough to notice.
  */
-export function KdsChangeTicketCard({ ticket, width = 260 }: KdsChangeTicketCardProps) {
+export function KdsChangeTicketCard({ ticket, width = 260, selected = false, onSelect, actions }: KdsChangeTicketCardProps) {
   const { palette } = useTheme();
 
   return (
     <Box
+      onClick={onSelect}
       sx={{
         width,
         bgcolor: palette.board.card,
@@ -146,7 +153,9 @@ export function KdsChangeTicketCard({ ticket, width = 260 }: KdsChangeTicketCard
         overflow: 'hidden',
         border: `1px solid ${palette.board.cardBorder}`,
         borderLeft: `5px solid ${CHANGE.update}`,
-        boxShadow: '0 1px 3px rgba(0,0,0,0.35)',
+        boxShadow: selected ? `0 0 0 3px ${palette.status.priority}, 0 1px 3px rgba(0,0,0,0.35)` : '0 1px 3px rgba(0,0,0,0.35)',
+        cursor: onSelect ? 'pointer' : 'default',
+        transition: 'box-shadow 120ms ease',
         display: 'flex',
         flexDirection: 'column',
       }}
@@ -222,6 +231,13 @@ export function KdsChangeTicketCard({ ticket, width = 260 }: KdsChangeTicketCard
           </Box>
         ))}
       </Stack>
+
+      {/* Action bar footer (shown when selected) */}
+      {actions && (
+        <Box onClick={(e) => e.stopPropagation()} sx={{ mt: 'auto', px: 1, py: 1, bgcolor: '#eef1f4', borderTop: `1px solid ${palette.board.cardBorder}` }}>
+          {actions}
+        </Box>
+      )}
     </Box>
   );
 }
