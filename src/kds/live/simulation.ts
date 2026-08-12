@@ -328,9 +328,35 @@ export interface LiveEntry {
   kind: LiveCardKind;
   /** Display sort rank (lower = earlier / more urgent). */
   rank: number;
+  /** Sim-second the ticket was bumped/completed (completed list ordering). */
+  bumpedAt?: number;
   ticket?: Ticket;
   changeTicket?: ChangeTicket;
   cancelledTicket?: CancelledTicket;
+}
+
+/** A user's manual actions on a ticket, layered over the scripted timeline. */
+export interface TicketOverride {
+  bumped?: boolean;
+  bumpedAt?: number;
+  priority?: boolean;
+  recalled?: boolean;
+  recalledAt?: number;
+  /** itemId -> marked done. */
+  done?: Record<string, boolean>;
+}
+
+export type Overrides = Record<string, TicketOverride>;
+
+export interface Board {
+  open: LiveEntry[];
+  completed: LiveEntry[];
+}
+
+/** Base line-item ids for a ticket (used to detect "all items done"). */
+export function ticketItemIds(id: string): string[] {
+  const e = TIMELINE.find((x) => x.id === id);
+  return e ? e.base.courses.flatMap((c) => c.items.map((it) => it.id)) : [];
 }
 
 /** mm:ss for an age/elapsed value. */
@@ -359,16 +385,20 @@ function agoLabel(seconds: number): string {
 const RANK: Record<string, number> = { cancelled: 0, priority: 1, recalled: 2, late: 3, warning: 4, active: 5, change: 3 };
 
 /**
- * The board at simulated time `t` — a pure projection of the timeline. Sorted
- * cancels first (hard stop), then prioritized, then by how long they've waited.
+ * The board at simulated time `t`, with the user's manual `overrides` layered on
+ * top of the scripted timeline (the "live shift" model). Returns the **open**
+ * line (sorted cancels → prioritized → by wait) and the **completed** list
+ * (most-recently bumped first). Bump/prioritize/recall/mark-done all flow
+ * through `overrides`, so the board stays a deterministic projection.
  */
-export function computeBoard(t: number): LiveEntry[] {
-  const entries: LiveEntry[] = [];
+export function computeBoard(t: number, overrides: Overrides = {}): Board {
+  const open: LiveEntry[] = [];
+  const completed: LiveEntry[] = [];
 
   for (const e of TIMELINE) {
     if (t < e.firedAt) continue;
-    if (e.goneAt != null && t >= e.goneAt) continue;
 
+    const ov = overrides[e.id] ?? {};
     const age = t - e.firedAt;
     const elapsedLabel = formatClock(age);
     const common = {
@@ -380,8 +410,23 @@ export function computeBoard(t: number): LiveEntry[] {
       elapsedLabel,
     };
 
+    // Completed — user bumped it, or the script auto-bumps it (goneAt) — unless
+    // it has since been recalled back to the line.
+    const scriptGone = e.goneAt != null && t >= e.goneAt;
+    if (!ov.recalled && (ov.bumped || scriptGone)) {
+      const bumpedAt = ov.bumpedAt ?? e.goneAt ?? t;
+      if (t < bumpedAt) {
+        // user hasn't bumped yet and script time not reached — fall through
+      } else {
+        const courses: Course[] = e.base.courses.map((c) => ({ ...c, items: c.items.map((it) => ({ ...it, state: 'complete' as const })) }));
+        const ticket: Ticket = { ...common, elapsedLabel: `Bumped · ${agoLabel(t - bumpedAt)}`, state: 'completed', stateSince: agoLabel(t - bumpedAt), courses };
+        completed.push({ id: e.id, kind: 'normal', rank: -bumpedAt, bumpedAt, ticket });
+        continue;
+      }
+    }
+
     // Cancelled — hard stop, stays until acknowledged (card owns its own ack).
-    if (e.cancel && t >= e.cancel.at) {
+    if (e.cancel && t >= e.cancel.at && !ov.bumped && !ov.recalled) {
       const cancelledTicket: CancelledTicket = {
         ...common,
         state: 'cancelled',
@@ -390,26 +435,33 @@ export function computeBoard(t: number): LiveEntry[] {
         cancelReason: e.cancel.reason,
         cancelledSince: agoLabel(t - e.cancel.at),
       };
-      entries.push({ id: e.id, kind: 'cancelled', rank: RANK.cancelled, cancelledTicket });
+      open.push({ id: e.id, kind: 'cancelled', rank: RANK.cancelled, cancelledTicket });
       continue;
     }
 
     // Order changed after firing.
-    if (e.change && t >= e.change.at) {
+    if (e.change && t >= e.change.at && !ov.recalled) {
+      const markDone = <T extends { id: string }>(items: T[]) => items.map((it) => (ov.done?.[it.id] ? { ...it, state: 'complete' as const } : it));
       const changeTicket: ChangeTicket = {
         ...common,
         state: 'active',
-        courses: e.change.courses,
+        courses: e.change.courses.map((c) => ({ ...c, items: markDone(c.items) })),
         changeSince: agoLabel(t - e.change.at),
       };
-      entries.push({ id: e.id, kind: 'change', rank: RANK.change, changeTicket });
+      open.push({ id: e.id, kind: 'change', rank: ov.priority ? RANK.priority : RANK.change, changeTicket });
       continue;
     }
 
-    // Normal card — resolve the live state.
+    // Normal card — resolve the live state (user overrides win).
     let state: Ticket['state'] = 'active';
     let stateSince: string | undefined;
-    if (e.recallAt != null && t >= e.recallAt) {
+    if (ov.recalled) {
+      state = 'recalled';
+      stateSince = agoLabel(t - (ov.recalledAt ?? t));
+    } else if (ov.priority) {
+      state = 'priority';
+      stateSince = 'you';
+    } else if (e.recallAt != null && t >= e.recallAt) {
       state = 'recalled';
       stateSince = agoLabel(t - e.recallAt);
     } else if (e.priorityAt != null && t >= e.priorityAt) {
@@ -421,12 +473,18 @@ export function computeBoard(t: number): LiveEntry[] {
       state = 'warning';
     }
 
-    // Live fire-timer on coursed tickets: count up from fired.
-    const courses: Course[] = e.base.courses.map((c) => (c.fireLabel ? { ...c, fireLabel: age >= 20 ? 'FIRE' : formatClock(age) } : c));
+    // Live fire-timer + user "mark item done" strikes.
+    const courses: Course[] = e.base.courses.map((c) => ({
+      ...c,
+      fireLabel: c.fireLabel ? (age >= 20 ? 'FIRE' : formatClock(age)) : undefined,
+      items: c.items.map((it) => (ov.done?.[it.id] ? { ...it, state: 'complete' as const } : it)),
+    }));
 
     const ticket: Ticket = { ...common, state, stateSince, courses, continued: e.base.courses.length > 1 };
-    entries.push({ id: e.id, kind: 'normal', rank: RANK[state] ?? RANK.active, ticket });
+    open.push({ id: e.id, kind: 'normal', rank: RANK[state] ?? RANK.active, ticket });
   }
 
-  return entries.sort((a, b) => a.rank - b.rank);
+  open.sort((a, b) => a.rank - b.rank);
+  completed.sort((a, b) => (b.bumpedAt ?? 0) - (a.bumpedAt ?? 0));
+  return { open, completed };
 }

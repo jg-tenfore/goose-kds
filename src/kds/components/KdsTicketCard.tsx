@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Box, Chip, Stack, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import PriorityHighRoundedIcon from '@mui/icons-material/PriorityHighRounded';
@@ -38,16 +39,37 @@ function ModifierText({ modifier }: { modifier: Modifier }) {
   );
 }
 
-function ItemRow({ item }: { item: TicketItem }) {
+function ItemRow({ item, interactive = false, onActivate }: { item: TicketItem; interactive?: boolean; onActivate?: () => void }) {
   const { palette } = useTheme();
   const done = item.state === 'complete' || item.state === 'recalled';
   return (
-    <Box sx={{ display: 'flex', gap: 1.25, opacity: done ? 0.45 : 1 }}>
+    <Box
+      onClick={
+        onActivate
+          ? (e) => {
+              e.stopPropagation();
+              onActivate();
+            }
+          : undefined
+      }
+      sx={{
+        display: 'flex',
+        gap: 1.25,
+        opacity: done ? 0.45 : 1,
+        ...(interactive && {
+          cursor: 'pointer',
+          borderRadius: 1,
+          mx: -0.5,
+          px: 0.5,
+          '&:hover': { bgcolor: 'rgba(47,128,237,0.10)' },
+        }),
+      }}
+    >
       <Typography variant="body1" sx={{ fontWeight: 700, minWidth: 18, textAlign: 'right', color: palette.board.cardText }}>
         {item.quantity}
       </Typography>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography variant="body1" sx={{ fontWeight: 700, color: palette.board.cardText, lineHeight: 1.3 }}>
+        <Typography variant="body1" sx={{ fontWeight: 700, color: palette.board.cardText, lineHeight: 1.3, textDecoration: interactive && done ? 'line-through' : 'none' }}>
           {item.glyph ? `${item.glyph} ` : ''}
           {item.name}
         </Typography>
@@ -93,15 +115,25 @@ export interface KdsTicketCardProps {
   width?: number;
   /** Fill the parent's height (used by rail/grid layouts) and clip overflow. */
   fillHeight?: boolean;
+  /** Interaction (all optional — off by default, so static usages are unchanged). */
+  selected?: boolean;
+  /** Select/deselect this ticket (e.g. tap to reveal actions). */
+  onSelect?: () => void;
+  /** Toggle a line item done — only active once the card is selected. */
+  onItemToggle?: (itemId: string) => void;
+  /** Action bar rendered in the card footer (e.g. Bump / Prioritize / Recall). */
+  actions?: ReactNode;
 }
 
-export function KdsTicketCard({ ticket, width = 260, fillHeight = false }: KdsTicketCardProps) {
+export function KdsTicketCard({ ticket, width = 260, fillHeight = false, selected = false, onSelect, onItemToggle, actions }: KdsTicketCardProps) {
   const { palette } = useTheme();
   const stateMeta = useStateMeta(ticket.state);
+  const interactive = Boolean(onSelect || onItemToggle);
   const StateIcon = stateMeta?.icon;
 
   return (
     <Box
+      onClick={onSelect}
       sx={{
         width,
         height: fillHeight ? '100%' : undefined,
@@ -111,7 +143,9 @@ export function KdsTicketCard({ ticket, width = 260, fillHeight = false }: KdsTi
         overflow: 'hidden',
         border: `1px solid ${palette.board.cardBorder}`,
         borderLeft: stateMeta ? `5px solid ${stateMeta.color}` : `1px solid ${palette.board.cardBorder}`,
-        boxShadow: '0 1px 3px rgba(0,0,0,0.35)',
+        boxShadow: selected ? `0 0 0 3px ${palette.status.priority}, 0 1px 3px rgba(0,0,0,0.35)` : '0 1px 3px rgba(0,0,0,0.35)',
+        cursor: interactive ? 'pointer' : 'default',
+        transition: 'box-shadow 120ms ease',
         display: 'flex',
         flexDirection: 'column',
       }}
@@ -192,7 +226,12 @@ export function KdsTicketCard({ ticket, width = 260, fillHeight = false }: KdsTi
             )}
             <Stack spacing={1}>
               {course.items.map((item) => (
-                <ItemRow key={item.id} item={item} />
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  interactive={interactive && selected}
+                  onActivate={interactive ? () => (selected ? onItemToggle?.(item.id) : onSelect?.()) : undefined}
+                />
               ))}
             </Stack>
           </Box>
@@ -205,6 +244,16 @@ export function KdsTicketCard({ ticket, width = 260, fillHeight = false }: KdsTi
           <Typography variant="caption" sx={{ fontWeight: 700, color: palette.board.cardTextMuted }}>
             Continued…
           </Typography>
+        </Box>
+      )}
+
+      {/* Action bar footer (shown when selected) */}
+      {actions && (
+        <Box
+          onClick={(e) => e.stopPropagation()}
+          sx={{ mt: 'auto', px: 1, py: 1, bgcolor: '#eef1f4', borderTop: `1px solid ${palette.board.cardBorder}` }}
+        >
+          {actions}
         </Box>
       )}
     </Box>
