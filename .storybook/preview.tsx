@@ -53,6 +53,7 @@ const preview: Preview = {
         order: [
           'Getting Started',
           ['Introduction'],
+          'Prototype',
           'Foundations',
           ['Colors', 'Typography', 'Spacing', 'Radius', 'Border', 'Effect Styles', 'Icons', 'Logos', 'Images'],
           'Components',
