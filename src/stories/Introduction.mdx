@@ -7,6 +7,29 @@ import { Meta } from '@storybook/addon-docs/blocks';
 A **React + MUI (Material UI) + Emotion** component library for the TenFore Kitchen
 Display System, showcased and customized here in Storybook.
 
+## Summary
+
+This site has **two front doors that share one source of truth** (`src/kds/**`):
+
+1. **Storybook (you're here)** — the design system: foundations, components, and the
+   KDS screens, each in isolation for building and reviewing.
+2. **The standalone KDS app** — the living prototype you run and demo. It imports the
+   *same* components, so any edit to a component or the theme shows up in both at once.
+
+## ▶ Standalone prototype
+
+The KDS as its own living app — **Home → Live Service Rush · Board (Open) · Board (Completed)**:
+
+### 👉 [Open the standalone KDS prototype](https://jg-tenfore.github.io/goose-kds/app/)
+
+The headline **Live Service Rush** compresses a shotgun-start lunch push at *TenFore Grill —
+"The Turn"* into 60 seconds, playing eight real kitchen edge cases in time order: **rush
+burst, live aging (active → warning → late), priority bump, large coursed order, allergy
+alert, order-changed-after-firing, cancellation (forced acknowledge), and recall.**
+
+> Running locally? The app is `npm run dev` (http://localhost:5173); Storybook is
+> `npm run storybook` (http://localhost:6006). Both read the same `src/kds` components.
+
 ## Structure
 
 The sidebar mirrors the **`eventpipe-prototype-ds`** organization, populated with MUI
